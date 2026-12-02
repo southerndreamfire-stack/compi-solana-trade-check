@@ -141,6 +141,7 @@ export async function compiSolanaCompare(params: {
   coingeckoCoinId?: string | null;
   onchainPriceUsd?: number | null;
   liquidityUsd?: number | null;
+  listedOnchainDivergenceBps?: number;
 }) {
   const mode = resolveMode();
   const meta = loadJsonFixtureTokenInfo(params.tokenAddress);
@@ -148,30 +149,22 @@ export async function compiSolanaCompare(params: {
 
   let priceUsd = params.onchainPriceUsd ?? null;
   let liquidityUsd = params.liquidityUsd ?? null;
-  const priceSource = coingeckoSource(
+  let priceSource = coingeckoSource(
     "/onchain/simple/networks/solana/token_price/{addresses}",
     `data.attributes.token_prices.${params.tokenAddress}`,
   );
 
-  if (mode === "live" && priceUsd == null) {
-    const client = new CoinGeckoClient();
-    const providers = createSolanaCoinGeckoProviders(client);
-    const [ref, liq] = await Promise.all([
-      providers.referencePrice.getPrice({ address: params.tokenAddress }),
-      providers.liquidity.getLiquidity({ address: params.tokenAddress }, "buy", 1),
-    ]);
-    priceUsd = ref.price;
-    liquidityUsd = liq.reserveInUsd;
-  }
+  const providers =
+    mode === "live" ? createSolanaCoinGeckoProviders(new CoinGeckoClient()) : createFixtureSolanaProviders();
 
-  if (mode === "fixture" && priceUsd == null) {
-    const providers = createFixtureSolanaProviders();
+  if (priceUsd == null) {
     const [ref, liq] = await Promise.all([
       providers.referencePrice.getPrice({ address: params.tokenAddress }),
       providers.liquidity.getLiquidity({ address: params.tokenAddress }, "buy", 1),
     ]);
     priceUsd = ref.price;
     liquidityUsd = liq.reserveInUsd;
+    priceSource = ref.source;
   }
 
   return buildCompareCard({
@@ -183,5 +176,6 @@ export async function compiSolanaCompare(params: {
       source: priceSource,
     },
     venues: ["hyperliquid", "aster", "lighter"],
+    listedOnchainDivergenceBps: params.listedOnchainDivergenceBps,
   });
 }

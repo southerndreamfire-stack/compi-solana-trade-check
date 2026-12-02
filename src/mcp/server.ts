@@ -92,12 +92,14 @@ server.tool(
     tokenAddress: z.string(),
     symbol: z.string(),
     coingeckoCoinId: z.string().nullable().optional(),
+    listedOnchainDivergenceBps: z.number().positive().optional(),
   },
   async (args) => {
     const result = await compiSolanaCompare({
       tokenAddress: args.tokenAddress,
       symbol: args.symbol,
       coingeckoCoinId: args.coingeckoCoinId ?? null,
+      listedOnchainDivergenceBps: args.listedOnchainDivergenceBps,
     });
     return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
   },

@@ -70,6 +70,7 @@ export interface PoolDataResponse {
       address?: string;
       reserve_in_usd?: string;
       base_token_price_usd?: string;
+      quote_token_price_usd?: string;
       base_token_balance?: string;
       base_token_liquidity_usd?: string;
       quote_token_balance?: string;
@@ -81,6 +82,21 @@ export interface PoolDataResponse {
         graduation_percentage?: number;
       };
     };
+    relationships?: {
+      base_token?: { data?: { id: string; type: string } };
+      quote_token?: { data?: { id: string; type: string } };
+    };
+  };
+  included?: PoolTokenIncluded[];
+}
+
+export interface PoolTokenIncluded {
+  id: string;
+  type: string;
+  attributes?: {
+    address?: string;
+    symbol?: string;
+    name?: string;
   };
 }
 

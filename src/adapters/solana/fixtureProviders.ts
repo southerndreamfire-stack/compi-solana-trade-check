@@ -10,10 +10,10 @@ import type {
 import type {
   OnchainSimplePriceResponse,
   PoolDataResponse,
-  TokenDataResponse,
   TokenInfoResponse,
 } from "../../coingecko/types.js";
 import { coingeckoSource } from "../../core/source.js";
+import { matchMintInPool } from "./mintInPool.js";
 import { estimateSlippageBpsFromComposition } from "./slippage.js";
 
 const FIXTURE_ROOT = join(dirname(fileURLToPath(import.meta.url)), "../../../tests/fixtures/coingecko");
@@ -22,10 +22,16 @@ function loadJson<T>(name: string): T {
   return JSON.parse(readFileSync(join(FIXTURE_ROOT, name), "utf8")) as T;
 }
 
-const JUP = "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN";
+export const JUP = "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN";
 const THIN = "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN_thin";
 const RISKY = "RiskyMint111111111111111111111111111111111";
 const UNKNOWN = "UnknownMint222222222222222222222222222222222";
+
+function poolFixtureForMint(address: string): PoolDataResponse {
+  if (address === THIN) return loadJson<PoolDataResponse>("pool_data_thin.json");
+  if (address === JUP) return loadJson<PoolDataResponse>("pool_data_jup_as_quote.json");
+  return loadJson<PoolDataResponse>("pool_data_composition.json");
+}
 
 export function createFixtureSolanaProviders(): {
   referencePrice: ReferencePriceProvider;
@@ -33,8 +39,6 @@ export function createFixtureSolanaProviders(): {
   tokenRisk: TokenRiskProvider;
 } {
   const simple = loadJson<OnchainSimplePriceResponse>("simple_token_price.json");
-  const tokenData = loadJson<TokenDataResponse>("token_data_top_pools.json");
-  const poolData = loadJson<PoolDataResponse>("pool_data_composition.json");
   const tokenInfoSafe = loadJson<TokenInfoResponse>("token_info_safe.json");
   const tokenInfoRisky = loadJson<TokenInfoResponse>("token_info_risky.json");
   const tokenInfoUnknown = loadJson<TokenInfoResponse>("token_info_unknown_authority.json");
@@ -71,9 +75,10 @@ export function createFixtureSolanaProviders(): {
       async getLiquidity(asset, side, notionalUsd) {
         const address = addr(asset);
         const total = simple.data.attributes.total_reserve_in_usd?.[address];
-        const pool = address === THIN ? loadJson<PoolDataResponse>("pool_data_thin.json") : poolData;
+        const pool = poolFixtureForMint(address);
         const a = pool.data.attributes;
-        const reserveInUsd = total ? Number(total) : Number(a.reserve_in_usd ?? tokenData.included?.[0]?.attributes?.reserve_in_usd);
+        const mintMatch = matchMintInPool(address, pool);
+        const reserveInUsd = total ? Number(total) : Number(a.reserve_in_usd);
         const baseLiq = Number(a.base_token_liquidity_usd);
         const quoteLiq = Number(a.quote_token_liquidity_usd);
         const { bps, method } = estimateSlippageBpsFromComposition({
@@ -82,16 +87,18 @@ export function createFixtureSolanaProviders(): {
           baseTokenLiquidityUsd: baseLiq,
           quoteTokenLiquidityUsd: quoteLiq,
           reserveInUsd,
+          mintLeg: mintMatch.mintInPool ? mintMatch.leg : "base",
         });
         return {
           liquidityUsd: reserveInUsd,
           reserveInUsd,
           slippageEstimateBps: bps,
           method,
-          poolAddress: a.address ?? "7XawhbbxtsRcQA8KTkHT9f9nc6d69UwqCDh6U5EEbEmX",
-          confidence: address === THIN ? "high" : "high",
+          poolAddress: a.address ?? "JupQuotePool111111111111111111111111111111111",
+          confidence: mintMatch.mintInPool ? "high" : "refused",
           source: coingeckoSource("/onchain/networks/solana/pools/{address}", "attributes.reserve_in_usd"),
           asOf: "2026-12-02T00:00:00.000Z",
+          missingReason: mintMatch.mintInPool ? undefined : "mint_not_in_pool_fixture",
         };
       },
     },

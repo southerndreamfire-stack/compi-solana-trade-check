@@ -17,12 +17,12 @@ import type {
   TradeSide,
 } from "../../core/types.js";
 import { coingeckoSource } from "../../core/source.js";
+import { matchMintInPool, poolPriceUsdForMint } from "./mintInPool.js";
 import { estimateSlippageBpsFromComposition } from "./slippage.js";
 
 const NETWORK = "solana";
 const SIMPLE_PATH = `/onchain/simple/networks/${NETWORK}/token_price`;
 const TOKEN_PATH = `/onchain/networks/${NETWORK}/tokens`;
-const POOLS_PATH = `/onchain/networks/${NETWORK}/tokens`;
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -39,19 +39,44 @@ function requireAddress(asset: Asset): string {
   return asset.address;
 }
 
-async function pickPoolAddress(
+async function fetchPool(
+  client: CoinGeckoClient,
+  poolAddress: string,
+): Promise<PoolDataResponse> {
+  return client.getJson<PoolDataResponse>(`/onchain/networks/${NETWORK}/pools/${encodeURIComponent(poolAddress)}`, {
+    include_composition: true,
+    include: "base_token,quote_token,dex",
+  });
+}
+
+async function pickPoolForMint(
   client: CoinGeckoClient,
   tokenMint: string,
   poolAddress?: string,
-): Promise<string | null> {
-  if (poolAddress) return poolAddress;
+): Promise<{ pool: PoolDataResponse | null; poolAddress: string | null }> {
+  if (poolAddress) {
+    const pool = await fetchPool(client, poolAddress);
+    if (matchMintInPool(tokenMint, pool).mintInPool) {
+      return { pool, poolAddress };
+    }
+    return { pool: null, poolAddress: null };
+  }
+
   const pools = await client.getJson<TokenPoolsResponse>(
-    `${POOLS_PATH}/${encodeURIComponent(tokenMint)}/pools`,
+    `${TOKEN_PATH}/${encodeURIComponent(tokenMint)}/pools`,
   );
   const sorted = [...pools.data].sort(
     (a, b) => (parseUsd(b.attributes?.reserve_in_usd) ?? 0) - (parseUsd(a.attributes?.reserve_in_usd) ?? 0),
   );
-  return sorted[0]?.attributes?.address ?? null;
+  for (const row of sorted) {
+    const addr = row.attributes?.address;
+    if (!addr) continue;
+    const pool = await fetchPool(client, addr);
+    if (matchMintInPool(tokenMint, pool).mintInPool) {
+      return { pool, poolAddress: addr };
+    }
+  }
+  return { pool: null, poolAddress: null };
 }
 
 export function createSolanaCoinGeckoProviders(client: CoinGeckoClient): {
@@ -63,36 +88,50 @@ export function createSolanaCoinGeckoProviders(client: CoinGeckoClient): {
     async getPrice(asset: Asset): Promise<ReferencePriceResult> {
       const address = requireAddress(asset);
       const asOf = nowIso();
-      const path = `${SIMPLE_PATH}/{addresses}`;
+      const simplePath = `${SIMPLE_PATH}/{addresses}`;
       try {
         const body = await client.getJson<OnchainSimplePriceResponse>(
           `${SIMPLE_PATH}/${encodeURIComponent(address)}`,
           { include_24hr_vol: true, include_total_reserve_in_usd: true },
         );
-        let price = parseUsd(body.data.attributes.token_prices[address]);
-        let field = `data.attributes.token_prices.${address}`;
-        if (price == null) {
-          const tokenData = await client.getJson<TokenDataResponse>(
-            `${TOKEN_PATH}/${encodeURIComponent(address)}`,
-          );
-          price = parseUsd(tokenData.data.attributes.price_usd);
-          field = "data.attributes.price_usd";
+        const price = parseUsd(body.data.attributes.token_prices[address]);
+        const field = `data.attributes.token_prices.${address}`;
+        if (price != null) {
+          return { price, source: coingeckoSource(simplePath, field), asOf };
+        }
+
+        const tokenData = await client.getJson<TokenDataResponse>(`${TOKEN_PATH}/${encodeURIComponent(address)}`);
+        const tokenPrice = parseUsd(tokenData.data.attributes.price_usd);
+        if (tokenPrice != null) {
           return {
-            price,
-            source: coingeckoSource(`${TOKEN_PATH}/{address}`, field),
+            price: tokenPrice,
+            source: coingeckoSource(`${TOKEN_PATH}/{address}`, "attributes.price_usd"),
             asOf,
-            missingReason: price == null ? "price_usd_missing" : undefined,
           };
         }
+
+        const { pool, poolAddress } = await pickPoolForMint(client, address);
+        if (pool && poolAddress) {
+          const mintPrice = poolPriceUsdForMint(address, pool);
+          if (mintPrice.price != null && mintPrice.field) {
+            return {
+              price: mintPrice.price,
+              source: coingeckoSource(`/onchain/networks/${NETWORK}/pools/{address}`, mintPrice.field),
+              asOf,
+            };
+          }
+        }
+
         return {
-          price,
-          source: coingeckoSource(path, field),
+          price: null,
+          source: coingeckoSource(simplePath, field),
           asOf,
+          missingReason: "token_not_in_simple_price_or_mint_matched_pool",
         };
       } catch (e) {
         return {
           price: null,
-          source: coingeckoSource(path, `data.attributes.token_prices.${address}`),
+          source: coingeckoSource(simplePath, `data.attributes.token_prices.${address}`),
           asOf,
           missingReason: e instanceof Error ? e.message : "fetch_failed",
         };
@@ -111,8 +150,8 @@ export function createSolanaCoinGeckoProviders(client: CoinGeckoClient): {
       const asOf = nowIso();
       const poolPath = `/onchain/networks/${NETWORK}/pools/{address}`;
       try {
-        const chosenPool = await pickPoolAddress(client, address, poolAddress);
-        if (!chosenPool) {
+        const { pool, poolAddress: chosen } = await pickPoolForMint(client, address, poolAddress);
+        if (!pool || !chosen) {
           return {
             liquidityUsd: null,
             reserveInUsd: null,
@@ -120,16 +159,27 @@ export function createSolanaCoinGeckoProviders(client: CoinGeckoClient): {
             method: null,
             poolAddress: null,
             confidence: "refused",
-            source: coingeckoSource(`${POOLS_PATH}/{token_address}/pools`, "attributes.address"),
+            source: coingeckoSource(`${TOKEN_PATH}/{token_address}/pools`, "attributes.address"),
             asOf,
-            missingReason: "no_pool",
+            missingReason: "no_pool_with_matching_mint",
           };
         }
 
-        const pool = await client.getJson<PoolDataResponse>(
-          `/onchain/networks/${NETWORK}/pools/${encodeURIComponent(chosenPool)}`,
-          { include_composition: true },
-        );
+        const mintMatch = matchMintInPool(address, pool);
+        if (!mintMatch.mintInPool) {
+          return {
+            liquidityUsd: null,
+            reserveInUsd: null,
+            slippageEstimateBps: null,
+            method: null,
+            poolAddress: chosen,
+            confidence: "refused",
+            source: coingeckoSource(poolPath, "attributes.reserve_in_usd"),
+            asOf,
+            missingReason: "mint_not_in_pool_composition",
+          };
+        }
+
         const a = pool.data.attributes;
         const reserveInUsd = parseUsd(a.reserve_in_usd);
         const baseLiq = parseUsd(a.base_token_liquidity_usd);
@@ -138,12 +188,8 @@ export function createSolanaCoinGeckoProviders(client: CoinGeckoClient): {
         const lowConfidence = Boolean(launchpad && launchpad.completed === false);
 
         let confidence: "high" | "low" | "refused" = "high";
-        if (baseLiq == null || quoteLiq == null) {
-          confidence = "low";
-        }
-        if (lowConfidence) {
-          confidence = "low";
-        }
+        if (baseLiq == null || quoteLiq == null) confidence = "low";
+        if (lowConfidence) confidence = "low";
 
         const { bps, method } = estimateSlippageBpsFromComposition({
           side,
@@ -151,6 +197,7 @@ export function createSolanaCoinGeckoProviders(client: CoinGeckoClient): {
           baseTokenLiquidityUsd: baseLiq,
           quoteTokenLiquidityUsd: quoteLiq,
           reserveInUsd,
+          mintLeg: mintMatch.leg,
         });
 
         return {
@@ -158,7 +205,7 @@ export function createSolanaCoinGeckoProviders(client: CoinGeckoClient): {
           reserveInUsd,
           slippageEstimateBps: bps,
           method,
-          poolAddress: chosenPool,
+          poolAddress: chosen,
           confidence,
           source: coingeckoSource(poolPath, "attributes.reserve_in_usd"),
           asOf,

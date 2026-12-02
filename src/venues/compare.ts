@@ -2,6 +2,8 @@ import type { DataSource } from "../core/source.js";
 import type { Figure } from "../core/types.js";
 import { getListedPriceUsd, loadCompiDataTicker, type CompiDataTickerRow } from "./compiDataFixtures.js";
 
+export const DEFAULT_LISTED_ONCHAIN_DIVERGENCE_BPS = 300;
+
 export interface CompareCardRow {
   venue: string;
   symbol: string | null;
@@ -13,12 +15,29 @@ export interface CompareCardRow {
   source: DataSource | null;
   missingReason?: string;
   attribution?: string;
+  /** When listed vs on-chain diverges beyond threshold. */
+  priceDivergenceFlag?: boolean;
+}
+
+export interface ListedOnchainDivergence {
+  divergenceBps: number;
+  thresholdBps: number;
+  flagged: boolean;
+  message: string;
+  onchainPriceUsd: number;
+  listedPriceUsd: number;
 }
 
 export interface CompareCardResult {
   rows: CompareCardRow[];
   figures: Figure[];
   disclaimer: string;
+  listedOnchainDivergence?: ListedOnchainDivergence | null;
+}
+
+function divergenceBps(onchain: number, listed: number): number {
+  if (listed <= 0) return 0;
+  return (Math.abs(onchain - listed) / listed) * 10_000;
 }
 
 export function buildCompareCard(input: {
@@ -30,7 +49,31 @@ export function buildCompareCard(input: {
     source: DataSource;
   };
   venues: Array<Exclude<CompiDataTickerRow["venue"], "solana">>;
+  listedOnchainDivergenceBps?: number;
 }): CompareCardResult {
+  const threshold = input.listedOnchainDivergenceBps ?? DEFAULT_LISTED_ONCHAIN_DIVERGENCE_BPS;
+  const listed = getListedPriceUsd(input.solana.coingeckoCoinId);
+
+  let listedOnchainDivergence: ListedOnchainDivergence | null = null;
+  if (
+    input.solana.priceUsd != null &&
+    listed.price != null &&
+    listed.price > 0
+  ) {
+    const divBps = divergenceBps(input.solana.priceUsd, listed.price);
+    const flagged = divBps > threshold;
+    listedOnchainDivergence = {
+      divergenceBps: divBps,
+      thresholdBps: threshold,
+      flagged,
+      message: flagged
+        ? `On-chain price diverges from CoinGecko listed price by ${divBps.toFixed(0)} bps (threshold ${threshold} bps). Do not treat both as equivalent.`
+        : `On-chain vs listed within ${threshold} bps (${divBps.toFixed(0)} bps).`,
+      onchainPriceUsd: input.solana.priceUsd,
+      listedPriceUsd: listed.price,
+    };
+  }
+
   const rows: CompareCardRow[] = [
     {
       venue: "solana",
@@ -42,10 +85,10 @@ export function buildCompareCard(input: {
       live: true,
       source: input.solana.source,
       attribution: "On-chain data provided by GeckoTerminal",
+      priceDivergenceFlag: listedOnchainDivergence?.flagged ?? false,
     },
   ];
 
-  const listed = getListedPriceUsd(input.solana.coingeckoCoinId);
   if (listed.price != null) {
     rows.push({
       venue: "coingecko_listed",
@@ -57,6 +100,7 @@ export function buildCompareCard(input: {
       live: true,
       source: listed.source,
       attribution: listed.attribution,
+      priceDivergenceFlag: listedOnchainDivergence?.flagged ?? false,
     });
   }
 
@@ -89,7 +133,7 @@ export function buildCompareCard(input: {
       verifiedMatch: true,
       coingeckoCoinId: ticker.coingeckoCoinId,
       live: false,
-      source: { provider: "compi_data_fixture", path: `compi_data_ticker`, field: "markUsd" },
+      source: { provider: "compi_data_fixture", path: "compi_data_ticker", field: "markUsd" },
       missingReason: "fixture_only_not_live",
     });
   }
@@ -106,6 +150,7 @@ export function buildCompareCard(input: {
   return {
     rows,
     figures,
+    listedOnchainDivergence,
     disclaimer:
       "Hyperliquid, Aster and Lighter rows use compi_data fixture shapes only; pre-trade check adapters are not live on those venues.",
   };
