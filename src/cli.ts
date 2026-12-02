@@ -1,20 +1,15 @@
 #!/usr/bin/env node
-import { runPaperSubmit, runTradeCheck, runVenueCompare, resolveMode } from "./service/tradeCheckService.js";
-import { PaperLedger } from "./ledger/paperLedger.js";
+import { compiSolanaCompare, compiSolanaTradeCheck, resolveMode } from "./service/tradeCheckService.js";
 
 function usage(): void {
   console.log(`compi trade check CLI (paper only)
 
 Usage:
-  compi-trade-check check --mint <address> --side buy|sell --size-usd <n> [--limit-price <n>]
-  compi-trade-check submit --mint <address> --side buy|sell --size-usd <n>
-  compi-trade-check ledger
+  compi-trade-check check --mint <address> --side buy|sell --notional-usd <n> --quoted-price <n> [--no-book]
   compi-trade-check compare --mint <address> --symbol <sym> [--coin-id <id>]
   compi-trade-check mode
 
-Environment:
-  COINGECKO_PRO_API_KEY   live CoinGecko Pro (never commit)
-  COMPI_TRADE_CHECK_MODE  fixture | live
+MCP tools: compi_trade_check, compi_solana_trade_check, compi_solana_compare
 `);
 }
 
@@ -50,49 +45,36 @@ async function main(): Promise<void> {
     return;
   }
 
-  if (cmd === "ledger") {
-    const ledger = new PaperLedger();
-    console.log(JSON.stringify(ledger.getState(), null, 2));
-    return;
-  }
-
   const mint = args.mint;
-  if ((cmd === "check" || cmd === "submit" || cmd === "compare") && !mint) {
+  if ((cmd === "check" || cmd === "compare") && !mint) {
     usage();
     process.exit(1);
   }
 
   if (cmd === "check") {
     const side = args.side === "sell" ? "sell" : "buy";
-    const sizeUsd = Number(args["size-usd"]);
-    const limitPriceUsd = args["limit-price"] ? Number(args["limit-price"]) : undefined;
-    const result = await runTradeCheck({
-      tokenMint: mint!,
+    const notionalUsd = Number(args["notional-usd"]);
+    const quotedPrice = Number(args["quoted-price"]);
+    const bookPaperFill = args["no-book"] !== "true";
+    const result = await compiSolanaTradeCheck({
+      asset: { address: mint },
       side,
-      sizeUsd,
-      limitPriceUsd,
-      venue: "solana",
+      notionalUsd,
+      quotedPrice,
+      bookPaperFill,
     });
     console.log(JSON.stringify(result, null, 2));
     process.exit(result.outcome === "block" ? 2 : 0);
   }
 
-  if (cmd === "submit") {
-    const side = args.side === "sell" ? "sell" : "buy";
-    const sizeUsd = Number(args["size-usd"]);
-    const result = await runPaperSubmit(
-      { tokenMint: mint!, side, sizeUsd, venue: "solana" },
-      undefined,
-      new PaperLedger(),
-    );
-    console.log(JSON.stringify(result, null, 2));
-    process.exit(result.ok ? 0 : 2);
-  }
-
   if (cmd === "compare") {
     const symbol = args.symbol ?? "JUP";
     const coinId = args["coin-id"] ?? "jupiter-exchange-solana";
-    const result = await runVenueCompare(mint!, symbol, coinId);
+    const result = await compiSolanaCompare({
+      tokenAddress: mint!,
+      symbol,
+      coingeckoCoinId: coinId,
+    });
     console.log(JSON.stringify(result, null, 2));
     return;
   }

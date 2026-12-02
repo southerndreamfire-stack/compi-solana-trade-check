@@ -1,0 +1,17 @@
+{
+  "data": {
+    "id": "pool_top",
+    "type": "pool",
+    "attributes": {
+      "address": "7XawhbbxtsRcQA8KTkHT9f9nc6d69UwqCDh6U5EEbEmX",
+      "reserve_in_usd": "62000000",
+      "base_token_price_usd": "0.89",
+      "base_token_balance": "1000000",
+      "base_token_liquidity_usd": "31000000",
+      "quote_token_balance": "31000000",
+      "quote_token_liquidity_usd": "31000000",
+      "volume_usd": { "h24": "85000000" },
+      "pool_created_at": "2024-01-01T00:00:00Z"
+    }
+  }
+}

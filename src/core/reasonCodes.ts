@@ -1,4 +1,4 @@
-/** compi check reason codes (exact strings per hackathon spec). */
+/** compi check reason codes (exact strings per spec). */
 export const REASON = {
   CHECK_PRICE_GAP: "CHECK_PRICE_GAP",
   CHECK_SLIPPAGE_EST: "CHECK_SLIPPAGE_EST",
@@ -10,12 +10,3 @@ export const REASON = {
 } as const;
 
 export type ReasonCode = (typeof REASON)[keyof typeof REASON];
-
-export type CheckSeverity = "block" | "warn" | "pass";
-
-export interface CheckItem {
-  code: ReasonCode;
-  severity: CheckSeverity;
-  message: string;
-  payload?: Record<string, unknown>;
-}

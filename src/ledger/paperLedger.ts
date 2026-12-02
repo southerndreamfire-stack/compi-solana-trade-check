@@ -2,22 +2,13 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import type { PaperFillBooked } from "../core/types.js";
 
 export const PAPER_VENUE = "solana-paper";
 
-export interface PaperFill {
-  id: string;
-  venue: typeof PAPER_VENUE;
-  tokenMint: string;
-  side: "buy" | "sell";
-  sizeUsd: number;
-  referencePriceUsd: number | null;
-  createdAt: string;
-}
-
 export interface PaperLedgerState {
   venue: typeof PAPER_VENUE;
-  fills: PaperFill[];
+  fills: PaperFillBooked[];
 }
 
 function defaultPath(): string {
@@ -53,11 +44,10 @@ export class PaperLedger {
     return { ...this.state, fills: [...this.state.fills] };
   }
 
-  recordFill(input: Omit<PaperFill, "id" | "venue" | "createdAt">): PaperFill {
-    const fill: PaperFill = {
+  bookFill(input: Omit<PaperFillBooked, "id" | "venue">): PaperFillBooked {
+    const fill: PaperFillBooked = {
       id: randomUUID(),
       venue: PAPER_VENUE,
-      createdAt: new Date().toISOString(),
       ...input,
     };
     this.state.fills.push(fill);

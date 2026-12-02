@@ -26,6 +26,7 @@ export interface TokenDataResponse {
       price_usd?: string;
       total_reserve_in_usd?: string;
       volume_usd?: { h24?: string };
+      coingecko_coin_id?: string | null;
     };
     relationships?: {
       top_pools?: { data?: { id: string; type: string }[] };
@@ -43,6 +44,7 @@ export interface PoolIncludedItem {
     base_token_price_usd?: string;
     quote_token_price_usd?: string;
     volume_usd?: { h24?: string };
+    pool_created_at?: string;
   };
 }
 
@@ -53,8 +55,33 @@ export interface TokenPoolsResponse {
     attributes?: {
       address?: string;
       reserve_in_usd?: string;
+      volume_usd?: { h24?: string };
+      pool_created_at?: string;
+      base_token_price_usd?: string;
     };
   }[];
+}
+
+export interface PoolDataResponse {
+  data: {
+    id: string;
+    type: string;
+    attributes: {
+      address?: string;
+      reserve_in_usd?: string;
+      base_token_price_usd?: string;
+      base_token_balance?: string;
+      base_token_liquidity_usd?: string;
+      quote_token_balance?: string;
+      quote_token_liquidity_usd?: string;
+      pool_created_at?: string;
+      volume_usd?: { h24?: string };
+      launchpad_details?: {
+        completed?: boolean;
+        graduation_percentage?: number;
+      };
+    };
+  };
 }
 
 export interface TokenInfoResponse {
@@ -68,6 +95,37 @@ export interface TokenInfoResponse {
       coingecko_coin_id?: string | null;
       mint_authority?: string | null;
       freeze_authority?: string | null;
+      gt_score?: number;
+      gt_verified?: boolean;
+      is_honeypot?: boolean | string;
+      holders?: {
+        distribution_percentage?: { top_10?: string };
+      };
     };
   };
+}
+
+export interface SearchPoolsResponse {
+  data: {
+    id: string;
+    type: string;
+    attributes?: { address?: string; name?: string };
+    relationships?: Record<string, unknown>;
+  }[];
+  included?: SearchIncludedToken[];
+}
+
+export interface SearchIncludedToken {
+  id: string;
+  type: string;
+  attributes?: {
+    address?: string;
+    symbol?: string;
+    name?: string;
+    coingecko_coin_id?: string | null;
+  };
+}
+
+export interface SimpleListedPriceResponse {
+  [coinId: string]: { usd?: number };
 }

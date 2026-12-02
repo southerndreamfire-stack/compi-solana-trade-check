@@ -1,13 +1,20 @@
 import { checkTrade } from "../core/checkTrade.js";
-import { DEFAULT_LIMITS, type TradeIntent, type UserLimits } from "../core/types.js";
+import { coingeckoSource } from "../core/source.js";
+import {
+  DEFAULT_LIMITS,
+  type Asset,
+  type CheckTradeInput,
+  type CheckTradeResult,
+  type UserLimits,
+  type VenueId,
+} from "../core/types.js";
 import { CoinGeckoClient } from "../coingecko/client.js";
 import { createSolanaCoinGeckoProviders } from "../adapters/solana/coingeckoProviders.js";
 import { createFixtureSolanaProviders } from "../adapters/solana/fixtureProviders.js";
+import { resolveSolanaAsset, resolveSolanaAssetFixture } from "../adapters/solana/resolveAsset.js";
 import { PaperLedger } from "../ledger/paperLedger.js";
-import type { VenueMarketRow } from "../venues/types.js";
-import { compareVerifiedVenues } from "../venues/compare.js";
-import { createFixtureVenueProvider } from "../venues/fixtureQuotes.js";
-import type { TokenInfoResponse } from "../coingecko/types.js";
+import { buildCompareCard } from "../venues/compare.js";
+import { loadJsonFixtureTokenInfo } from "./fixtureTokenMeta.js";
 
 export type RunMode = "fixture" | "live";
 
@@ -18,89 +25,163 @@ export function resolveMode(): RunMode {
   return key && key.length > 0 ? "live" : "fixture";
 }
 
-export async function runTradeCheck(trade: TradeIntent, limits?: Partial<UserLimits>) {
-  const merged: UserLimits = { ...DEFAULT_LIMITS, ...limits };
-  const mode = resolveMode();
-
-  const providers =
-    mode === "live"
-      ? createSolanaCoinGeckoProviders(new CoinGeckoClient())
-      : createFixtureSolanaProviders(trade.tokenMint);
-
-  return checkTrade(
-    { ...trade, venue: trade.venue || "solana" },
-    merged,
-    {
-      referencePrice: providers.referencePrice,
-      liquidity: providers.liquidity,
-      tokenRisk: providers.tokenRisk,
-    },
-  );
+export interface TradeCheckParams {
+  venue: VenueId;
+  asset: Asset;
+  side: "buy" | "sell";
+  notionalUsd: number;
+  quotedPrice: number;
+  poolAddress?: string;
+  limits?: Partial<UserLimits>;
+  bookPaperFill?: boolean;
 }
 
-export async function runPaperSubmit(
-  trade: TradeIntent,
-  limits?: Partial<UserLimits>,
-  ledger?: PaperLedger,
-) {
-  const check = await runTradeCheck(trade, limits);
-  if (check.outcome === "block") {
-    return { ok: false as const, check, fill: null };
+function providersForVenue(venue: VenueId, mode: RunMode) {
+  if (venue !== "solana") {
+    throw new Error(`Live ${venue} check adapter is not available in this entry (fixtures only in tests).`);
   }
-  const book = ledger ?? new PaperLedger();
-  const fill = book.recordFill({
-    tokenMint: trade.tokenMint,
-    side: trade.side,
-    sizeUsd: trade.sizeUsd,
-    referencePriceUsd: check.referencePrice?.referencePriceUsd ?? null,
-  });
-  return { ok: true as const, check, fill };
+  return mode === "live"
+    ? createSolanaCoinGeckoProviders(new CoinGeckoClient())
+    : createFixtureSolanaProviders();
 }
 
-export async function runVenueCompare(tokenMint: string, symbol: string, coingeckoCoinId: string | null) {
+export async function compiTradeCheck(params: TradeCheckParams): Promise<CheckTradeResult> {
+  const limits: UserLimits = { ...DEFAULT_LIMITS, ...params.limits };
   const mode = resolveMode();
-  let solanaRow: VenueMarketRow;
 
-  if (mode === "live") {
+  if (params.venue !== "solana") {
+    return {
+      outcome: "block",
+      venue: params.venue,
+      reasons: [
+        {
+          code: "CHECK_PRICE_GAP",
+          message: `Live compi_trade_check for ${params.venue} is not available in this public entry (fixture adapter tests only).`,
+          venue: params.venue,
+          payload: { venue: params.venue, live: false },
+        },
+      ],
+      figures: [],
+      gapBps: null,
+      paperFill: null,
+      attribution: "On-chain data provided by GeckoTerminal",
+    };
+  }
+
+  const resolved =
+    mode === "live"
+      ? await resolveSolanaAsset(new CoinGeckoClient(), params.asset)
+      : await resolveSolanaAssetFixture(params.asset);
+
+  if (resolved.status === "ambiguous") {
+    return {
+      outcome: "block",
+      venue: "solana",
+      reasons: [
+        {
+          code: "CHECK_PRICE_GAP",
+          message: "Ambiguous asset identity; choose one candidate address before trading.",
+          venue: "solana",
+        },
+      ],
+      figures: [],
+      gapBps: null,
+      paperFill: null,
+      candidates: resolved.candidates,
+      attribution: "On-chain data provided by GeckoTerminal",
+    };
+  }
+
+  if (resolved.status === "not_found" || !resolved.asset.address) {
+    return {
+      outcome: "block",
+      venue: "solana",
+      reasons: [
+        {
+          code: "CHECK_PRICE_GAP",
+          message: "Asset not found on Solana via CoinGecko search.",
+          venue: "solana",
+        },
+      ],
+      figures: [],
+      gapBps: null,
+      paperFill: null,
+      attribution: "On-chain data provided by GeckoTerminal",
+    };
+  }
+
+  const asset = resolved.asset;
+  const deps = providersForVenue("solana", mode);
+  const input: CheckTradeInput = {
+    venueId: "solana",
+    asset,
+    side: params.side,
+    notionalUsd: params.notionalUsd,
+    quotedPrice: params.quotedPrice,
+    poolAddress: params.poolAddress,
+  };
+
+  const ledger = params.bookPaperFill ? new PaperLedger() : undefined;
+  return checkTrade(input, limits, deps, {
+    bookPaperFill: ledger
+      ? (fill) => ledger.bookFill(fill)
+      : undefined,
+  });
+}
+
+export async function compiSolanaTradeCheck(
+  params: Omit<TradeCheckParams, "venue">,
+): Promise<CheckTradeResult> {
+  return compiTradeCheck({ ...params, venue: "solana" });
+}
+
+export async function compiSolanaCompare(params: {
+  tokenAddress: string;
+  symbol: string;
+  coingeckoCoinId?: string | null;
+  onchainPriceUsd?: number | null;
+  liquidityUsd?: number | null;
+}) {
+  const mode = resolveMode();
+  const meta = loadJsonFixtureTokenInfo(params.tokenAddress);
+  const coinId = params.coingeckoCoinId ?? meta?.coingecko_coin_id ?? null;
+
+  let priceUsd = params.onchainPriceUsd ?? null;
+  let liquidityUsd = params.liquidityUsd ?? null;
+  const priceSource = coingeckoSource(
+    "/onchain/simple/networks/solana/token_price/{addresses}",
+    `data.attributes.token_prices.${params.tokenAddress}`,
+  );
+
+  if (mode === "live" && priceUsd == null) {
     const client = new CoinGeckoClient();
     const providers = createSolanaCoinGeckoProviders(client);
-    const [ref, liq, info] = await Promise.all([
-      providers.referencePrice.getReferencePrice(tokenMint),
-      providers.liquidity.getLiquidity(tokenMint),
-      client
-        .getJson<TokenInfoResponse>(`/onchain/networks/solana/tokens/${encodeURIComponent(tokenMint)}/info`)
-        .catch(() => null),
-    ]);
-    solanaRow = {
-      venue: "solana",
-      symbol,
-      coingeckoCoinId: info?.data.attributes.coingecko_coin_id ?? coingeckoCoinId,
-      priceUsd: ref.referencePriceUsd,
-      liquidityUsd: liq.totalReserveInUsd ?? liq.topPoolReserveInUsd,
-      live: true,
-      missingReason: ref.referencePriceUsd == null ? ref.missingReason : undefined,
-    };
-  } else {
-    const providers = createFixtureSolanaProviders(tokenMint);
     const [ref, liq] = await Promise.all([
-      providers.referencePrice.getReferencePrice(tokenMint),
-      providers.liquidity.getLiquidity(tokenMint),
+      providers.referencePrice.getPrice({ address: params.tokenAddress }),
+      providers.liquidity.getLiquidity({ address: params.tokenAddress }, "buy", 1),
     ]);
-    solanaRow = {
-      venue: "solana",
-      symbol,
-      coingeckoCoinId: coingeckoCoinId ?? "jupiter-exchange-solana",
-      priceUsd: ref.referencePriceUsd,
-      liquidityUsd: liq.totalReserveInUsd ?? liq.topPoolReserveInUsd,
-      live: true,
-    };
+    priceUsd = ref.price;
+    liquidityUsd = liq.reserveInUsd;
   }
 
-  const others = [
-    createFixtureVenueProvider("hyperliquid"),
-    createFixtureVenueProvider("aster"),
-    createFixtureVenueProvider("lighter"),
-  ];
+  if (mode === "fixture" && priceUsd == null) {
+    const providers = createFixtureSolanaProviders();
+    const [ref, liq] = await Promise.all([
+      providers.referencePrice.getPrice({ address: params.tokenAddress }),
+      providers.liquidity.getLiquidity({ address: params.tokenAddress }, "buy", 1),
+    ]);
+    priceUsd = ref.price;
+    liquidityUsd = liq.reserveInUsd;
+  }
 
-  return compareVerifiedVenues({ solanaRow, otherProviders: others });
+  return buildCompareCard({
+    solana: {
+      symbol: params.symbol,
+      coingeckoCoinId: coinId,
+      priceUsd,
+      liquidityUsd,
+      source: priceSource,
+    },
+    venues: ["hyperliquid", "aster", "lighter"],
+  });
 }

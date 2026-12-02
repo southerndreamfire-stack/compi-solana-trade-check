@@ -1,6 +1,8 @@
-import type { VenueMarketRow, VenueQuoteProvider } from "./types.js";
+import type { DataSource } from "../core/source.js";
+import type { Figure } from "../core/types.js";
+import { getListedPriceUsd, loadCompiDataTicker, type CompiDataTickerRow } from "./compiDataFixtures.js";
 
-export interface CompareRow {
+export interface CompareCardRow {
   venue: string;
   symbol: string | null;
   priceUsd: number | null;
@@ -8,72 +10,103 @@ export interface CompareRow {
   verifiedMatch: boolean;
   coingeckoCoinId: string | null;
   live: boolean;
+  source: DataSource | null;
   missingReason?: string;
+  attribution?: string;
 }
 
-export interface CompareResult {
-  solana: CompareRow;
-  others: CompareRow[];
+export interface CompareCardResult {
+  rows: CompareCardRow[];
+  figures: Figure[];
+  disclaimer: string;
 }
 
-export async function compareVerifiedVenues(input: {
-  solanaRow: VenueMarketRow;
-  otherProviders: VenueQuoteProvider[];
-}): Promise<CompareResult> {
-  const solana: CompareRow = {
-    venue: input.solanaRow.venue,
-    symbol: input.solanaRow.symbol,
-    priceUsd: input.solanaRow.priceUsd,
-    liquidityUsd: input.solanaRow.liquidityUsd,
-    verifiedMatch: true,
-    coingeckoCoinId: input.solanaRow.coingeckoCoinId,
-    live: input.solanaRow.live,
-    missingReason: input.solanaRow.missingReason,
+export function buildCompareCard(input: {
+  solana: {
+    symbol: string;
+    coingeckoCoinId: string | null;
+    priceUsd: number | null;
+    liquidityUsd: number | null;
+    source: DataSource;
   };
+  venues: Array<Exclude<CompiDataTickerRow["venue"], "solana">>;
+}): CompareCardResult {
+  const rows: CompareCardRow[] = [
+    {
+      venue: "solana",
+      symbol: input.solana.symbol,
+      priceUsd: input.solana.priceUsd,
+      liquidityUsd: input.solana.liquidityUsd,
+      verifiedMatch: true,
+      coingeckoCoinId: input.solana.coingeckoCoinId,
+      live: true,
+      source: input.solana.source,
+      attribution: "On-chain data provided by GeckoTerminal",
+    },
+  ];
 
-  const coinId = input.solanaRow.coingeckoCoinId;
-  const others: CompareRow[] = [];
+  const listed = getListedPriceUsd(input.solana.coingeckoCoinId);
+  if (listed.price != null) {
+    rows.push({
+      venue: "coingecko_listed",
+      symbol: input.solana.symbol,
+      priceUsd: listed.price,
+      liquidityUsd: null,
+      verifiedMatch: true,
+      coingeckoCoinId: input.solana.coingeckoCoinId,
+      live: true,
+      source: listed.source,
+      attribution: listed.attribution,
+    });
+  }
 
-  for (const provider of input.otherProviders) {
-    if (!coinId) {
-      others.push({
-        venue: provider.venue,
+  for (const v of input.venues) {
+    const ticker = loadCompiDataTicker(v);
+    const verified = Boolean(
+      input.solana.coingeckoCoinId &&
+        ticker.coingeckoCoinId &&
+        input.solana.coingeckoCoinId === ticker.coingeckoCoinId,
+    );
+    if (!verified) {
+      rows.push({
+        venue: v,
         symbol: null,
         priceUsd: null,
         liquidityUsd: null,
         verifiedMatch: false,
-        coingeckoCoinId: null,
-        live: provider.live,
-        missingReason: "no_verified_coingecko_coin_id_on_solana",
+        coingeckoCoinId: input.solana.coingeckoCoinId,
+        live: false,
+        source: null,
+        missingReason: "no_verified_match",
       });
       continue;
     }
-
-    const row = await provider.getMarketByCoinId(coinId);
-    if (!row) {
-      others.push({
-        venue: provider.venue,
-        symbol: null,
-        priceUsd: null,
-        liquidityUsd: null,
-        verifiedMatch: false,
-        coingeckoCoinId: coinId,
-        live: provider.live,
-        missingReason: "no_verified_match",
-      });
-    } else {
-      others.push({
-        venue: row.venue,
-        symbol: row.symbol,
-        priceUsd: row.priceUsd,
-        liquidityUsd: row.liquidityUsd,
-        verifiedMatch: true,
-        coingeckoCoinId: row.coingeckoCoinId,
-        live: row.live,
-        missingReason: row.missingReason,
-      });
-    }
+    rows.push({
+      venue: v,
+      symbol: ticker.symbol,
+      priceUsd: ticker.markUsd,
+      liquidityUsd: null,
+      verifiedMatch: true,
+      coingeckoCoinId: ticker.coingeckoCoinId,
+      live: false,
+      source: { provider: "compi_data_fixture", path: `compi_data_ticker`, field: "markUsd" },
+      missingReason: "fixture_only_not_live",
+    });
   }
 
-  return { solana, others };
+  const figures: Figure[] = rows
+    .filter((r) => r.priceUsd != null && r.source)
+    .map((r) => ({
+      kind: `${r.venue}PriceUsd`,
+      value: r.priceUsd,
+      source: r.source!,
+      unit: "usd",
+    }));
+
+  return {
+    rows,
+    figures,
+    disclaimer:
+      "Hyperliquid, Aster and Lighter rows use compi_data fixture shapes only; pre-trade check adapters are not live on those venues.",
+  };
 }

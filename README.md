@@ -1,14 +1,16 @@
 # compi solana trade check
 
-CoinGecko x Superteam Long Tail hackathon entry (Trading and Financial Markets track). Paper trading only: this repo never sends live orders, never calls withdraw or transfer, and does not use wallet connect.
+CoinGecko x Superteam Long Tail hackathon entry (**Trading and Financial Markets** track only). Paper trading only: no live orders, no withdraw or transfer, no wallet connect.
 
-Venue agnostic **compi checks** core (`checkTrade`) with injectable reference price, liquidity, and optional token risk providers plus user limits. **Solana via CoinGecko** is the only live market data adapter. **Hyperliquid**, **Aster**, and **Lighter** are TypeScript interfaces with offline fixture quotes for comparison tests; they are not claimed as live integrations.
+Venue neutral **compi checks** (`checkTrade`) with a **live Solana adapter** (CoinGecko Pro onchain). Hyperliquid, Aster and Lighter adapters are **interfaces and fixture tests only** in this repo, not live.
 
-Local paper fills use venue **`solana-paper`**.
+Paper fills use venue **`solana-paper`** only.
+
+Full product spec: [uploads/trading-solana-trade-check-spec.md](uploads/trading-solana-trade-check-spec.md).
 
 ## Setup
 
-Requirements: Node.js 20+.
+Node.js 20+.
 
 ```bash
 npm install
@@ -16,104 +18,84 @@ npm run build
 npm test
 ```
 
-Copy environment template (do not commit real keys):
-
 ```bash
 cp .env.example .env
-export COINGECKO_PRO_API_KEY=your_key_here
+# Set COINGECKO_PRO_API_KEY in the environment only (never commit).
 ```
 
-Without a key, the CLI and MCP server default to **fixture** mode (`COMPI_TRADE_CHECK_MODE=fixture` forces fixtures even if a key is set).
+Defaults to **fixture** mode when the key is empty. Force with `COMPI_TRADE_CHECK_MODE=fixture` or `live`.
 
 ### CLI
 
 ```bash
-npm run cli -- check --mint JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN --side buy --size-usd 100
-npm run cli -- submit --mint JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN --side buy --size-usd 50
-npm run cli -- ledger
+npm run cli -- check --mint JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN --side buy --notional-usd 100 --quoted-price 0.89
 npm run cli -- compare --mint JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN --symbol JUP --coin-id jupiter-exchange-solana
 ```
 
-### MCP server (stdio)
+### MCP (stdio)
 
 ```bash
 npm run mcp
 ```
 
-Configure Cursor or another MCP host to run `node dist/mcp/server.js` from this repo.
-
-## MCP tools
-
 | Tool | Purpose |
 | --- | --- |
-| `trade_check` | Run `checkTrade` for a Solana token (paper only) |
-| `paper_submit` | Append a paper fill on `solana-paper` when checks pass |
-| `paper_ledger` | Read local paper ledger JSON |
-| `venue_compare` | Solana live or fixture row vs fixture Hyperliquid, Aster, Lighter (verified `coingecko_coin_id` only) |
+| `compi_trade_check` | Pre-trade check (`venue` required; live path is `solana`) |
+| `compi_solana_trade_check` | Alias for `venue=solana` |
+| `compi_solana_compare` | Compare card (CoinGecko Solana + fixture compi_data rows) |
 
-## Check reason codes
+Default limits (overridable per call): `maxPriceGapBps` 100, `maxSlippageBps` 100, `minLiquidityUsd` 10000.
 
-| Code | Meaning |
-| --- | --- |
-| `CHECK_PRICE_GAP` | Limit price vs CoinGecko reference price gap over user max |
-| `CHECK_SLIPPAGE_EST` | Estimated slippage over max (always labelled **estimate**) |
-| `CHECK_THIN_LIQUIDITY` | `total_reserve_in_usd` / pool reserve below minimum |
-| `CHECK_TOKEN_AUTHORITY` | Active mint or freeze authority from token info |
-| `CHECK_TOKEN_AUTHORITY_UNKNOWN` | Authority status unknown (`venue` in payload) |
-| `RULE_KILL_SWITCH` | User kill switch enabled |
-| `RULE_MAX_ORDER_SIZE` | Order notional over user cap |
+Reason codes: `CHECK_PRICE_GAP`, `CHECK_SLIPPAGE_EST`, `CHECK_THIN_LIQUIDITY`, `CHECK_TOKEN_AUTHORITY`, `CHECK_TOKEN_AUTHORITY_UNKNOWN`, `RULE_KILL_SWITCH`, `RULE_MAX_ORDER_SIZE`. Payloads include `venue`. Slippage is always an **estimate**.
+
+**Security:** never commit API keys or `.env`. No value starting with the CoinGecko key prefix in the repo.
 
 ## How CoinGecko API is used
 
-Pro base URL: `https://pro-api.coingecko.com/api/v3` with header `x-cg-pro-api-key` from **`COINGECKO_PRO_API_KEY` only** (never committed).
+Base: `https://pro-api.coingecko.com/api/v3`. Auth: header `x-cg-pro-api-key` from `COINGECKO_PRO_API_KEY` only.
 
-Endpoints and fields used (names match CoinGecko docs):
+| Use | Path | Fields / params |
+| --- | --- | --- |
+| Resolve name or symbol | `GET /onchain/search/pools` | `query`, `network=solana`, `include=base_token,quote_token,dex` |
+| Market price (gap) | `GET /onchain/simple/networks/solana/token_price/{addresses}` | `data.attributes.token_prices.{address}`; optional `include_24hr_vol`, `include_total_reserve_in_usd` |
+| Token snapshot fallback | `GET /onchain/networks/solana/tokens/{address}` | `attributes.price_usd`, `attributes.total_reserve_in_usd`, optional `include=top_pools` |
+| Pool for slippage estimate | `GET /onchain/networks/solana/pools/{address}` | `include_composition=true`; `reserve_in_usd`, `base_token_liquidity_usd`, `quote_token_liquidity_usd`, … |
+| Pick pool | `GET /onchain/networks/solana/tokens/{token_address}/pools` | `attributes.address`, `attributes.reserve_in_usd` |
+| Token risk | `GET /onchain/networks/solana/tokens/{address}/info` | `mint_authority`, `freeze_authority` (`no` = off, other non-null = present, `null` = unknown) |
+| Listed price on compare card | `GET /simple/price` | `ids={coingecko_coin_id}`, `{id}.usd` |
 
-1. **Token Price by Token Addresses**  
-   `GET /onchain/simple/networks/solana/token_price/{addresses}`  
-   Fields: `attributes.token_prices`, `attributes.total_reserve_in_usd`, `attributes.h24_volume_usd`  
-   Query: `include_total_reserve_in_usd`, `include_24hr_vol`
-
-2. **Token Data by Token Address**  
-   `GET /onchain/networks/solana/tokens/{address}`  
-   Fields: `attributes.total_reserve_in_usd`, included pool `attributes.reserve_in_usd`  
-   Query: `include=top_pools`
-
-3. **Top Pools by Token Address**  
-   `GET /onchain/networks/solana/tokens/{address}/pools`  
-   Fields: `data[].attributes.reserve_in_usd`
-
-4. **Token Info by Token Address**  
-   `GET /onchain/networks/solana/tokens/{address}/info`  
-   Fields: `attributes.mint_authority`, `attributes.freeze_authority`, `attributes.coingecko_coin_id`
-
-Slippage in checks is a **constant product estimate** from top pool `reserve_in_usd` and order size; output is never presented as guaranteed execution quality.
+Slippage is a **constant product estimate** from pool composition when available, otherwise a labelled low-confidence fallback. It is not a CoinGecko swap quote.
 
 ## How Solana is used
 
-Solana appears as the **network id** `solana` on CoinGecko onchain routes. Token contract addresses are Solana mint addresses. Token info mint and freeze authority strings drive token risk checks. No Solana RPC, no swaps, no wallet signing.
+Network id **`solana`** on all onchain calls. Token identifiers are Solana mint addresses. No Solana RPC, no signed transactions, no on-chain orders.
 
-## What was built from 1 Dec 2026
+## What was built from 1 Dec 2026 onwards
 
-- Venue agnostic `checkTrade` core with provider interfaces
-- CoinGecko Solana adapter (live when key present)
-- Recorded CoinGecko shaped JSON fixtures and offline tests
-- Hyperliquid, Aster, Lighter quote interfaces (fixture only)
-- Verified match venue compare (`coingecko_coin_id`)
-- Local paper ledger (`solana-paper`)
-- MCP server and CLI
+- Venue neutral `compi-checks` module and shared reason codes.
+- Solana pre-trade price gap, slippage estimate, thin liquidity, and mint/freeze flags from CoinGecko.
+- `compi_trade_check`, `compi_solana_trade_check`, `compi_solana_compare` MCP tools and CLI.
+- Compare card with Solana (CoinGecko) plus fixture `compi_data_*` rows when `coingecko_coin_id` matches.
+- Paper only allow or block reusing compi-style limits (kill switch and max order size at minimum).
+- Hyperliquid, Aster and Lighter **check and compare adapters are fixtures only**, documented as not live.
 
-## CoinGecko attribution
+## Attribution
 
-Market and onchain data provided by [CoinGecko](https://www.coingecko.com/). This project uses the [CoinGecko Pro API](https://docs.coingecko.com/) and GeckoTerminal compatible onchain endpoints. CoinGecko® trademarks belong to their respective owners.
+On-chain figures: **On-chain data provided by GeckoTerminal** (see [CoinGecko attribution guide](https://brand.coingecko.com/resources/attribution-guide)).
+
+Listed coin row: **Price data by Coingecko**.
+
+Official brand assets: use logos from the CoinGecko brand kit, not unofficial samples.
 
 ## Demo assets
 
-TODO: add README screenshot of MCP `trade_check` output in Cursor.
+TODO: screenshot of passing `compi_solana_trade_check`.
 
-TODO: add README screenshot of CLI `check` JSON.
+TODO: screenshot of blocked check with reason code.
 
-TODO: add demo video link.
+TODO: screenshot of `compi_solana_compare`.
+
+TODO: demo video link.
 
 ## License
 

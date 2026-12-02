@@ -1,0 +1,13 @@
+{
+  "data": {
+    "id": "pool_thin",
+    "type": "pool",
+    "attributes": {
+      "address": "ThinPool1111111111111111111111111111111111",
+      "reserve_in_usd": "1000",
+      "base_token_liquidity_usd": "500",
+      "quote_token_liquidity_usd": "500",
+      "volume_usd": { "h24": "100" }
+    }
+  }
+}

@@ -1,179 +1,316 @@
-import { REASON, type CheckItem } from "./reasonCodes.js";
+import { REASON, type ReasonCode } from "./reasonCodes.js";
+import { coingeckoSource } from "./source.js";
 import type {
+  CheckTradeInput,
   CheckTradeResult,
+  Figure,
   LiquidityProvider,
+  PaperFillBooked,
+  Reason,
   ReferencePriceProvider,
   TokenRiskProvider,
-  TradeIntent,
   UserLimits,
 } from "./types.js";
 
-function authorityIsSafe(value: string | null): boolean | "unknown" {
+const ATTRIBUTION_ONCHAIN = "On-chain data provided by GeckoTerminal";
+
+function authorityState(value: string | null): "off" | "present" | "unknown" {
   if (value === null || value === undefined) return "unknown";
   const v = value.trim().toLowerCase();
-  if (v === "no" || v === "none" || v === "disabled") return true;
-  if (v === "unknown" || v === "") return "unknown";
-  return false;
+  if (v === "no") return "off";
+  return "present";
+}
+
+function makeReason(
+  code: ReasonCode,
+  message: string,
+  venue: string,
+  payload?: Record<string, unknown>,
+): Reason {
+  return { code, message, venue, payload: { ...payload, venue } };
+}
+
+function gapBps(quoted: number, reference: number): number {
+  return (Math.abs(quoted - reference) / reference) * 10_000;
 }
 
 export async function checkTrade(
-  trade: TradeIntent,
+  input: CheckTradeInput,
   limits: UserLimits,
   deps: {
     referencePrice: ReferencePriceProvider;
     liquidity: LiquidityProvider;
     tokenRisk?: TokenRiskProvider;
   },
+  options?: { bookPaperFill?: (fill: Omit<PaperFillBooked, "id" | "venue">) => PaperFillBooked | null },
 ): Promise<CheckTradeResult> {
-  const checks: CheckItem[] = [];
+  const venue = input.venueId;
+  const reasons: Reason[] = [];
+  const figures: Figure[] = [];
 
   if (limits.killSwitch) {
-    checks.push({
-      code: REASON.RULE_KILL_SWITCH,
-      severity: "block",
-      message: "Kill switch is enabled; paper trades are blocked.",
-    });
+    reasons.push(
+      makeReason(REASON.RULE_KILL_SWITCH, "Kill switch is on; no paper fill will be booked.", venue),
+    );
   }
 
-  if (trade.sizeUsd > limits.maxOrderSizeUsd) {
-    checks.push({
-      code: REASON.RULE_MAX_ORDER_SIZE,
-      severity: "block",
-      message: `Order size ${trade.sizeUsd} USD exceeds max ${limits.maxOrderSizeUsd} USD.`,
-      payload: { sizeUsd: trade.sizeUsd, maxOrderSizeUsd: limits.maxOrderSizeUsd },
-    });
+  if (input.notionalUsd > limits.maxOrderUsd) {
+    reasons.push(
+      makeReason(
+        REASON.RULE_MAX_ORDER_SIZE,
+        `Notional ${input.notionalUsd} USD exceeds max order size ${limits.maxOrderUsd} USD.`,
+        venue,
+        { notionalUsd: input.notionalUsd, maxOrderUsd: limits.maxOrderUsd },
+      ),
+    );
   }
 
-  const [referencePrice, liquidity, slippageEstimate, tokenRisk] = await Promise.all([
-    deps.referencePrice.getReferencePrice(trade.tokenMint),
-    deps.liquidity.getLiquidity(trade.tokenMint),
-    deps.liquidity.estimateSlippage(trade.tokenMint, trade.side, trade.sizeUsd),
-    deps.tokenRisk?.getTokenRisk(trade.tokenMint) ?? Promise.resolve(null),
+  const address = input.asset.address;
+  if (!address) {
+    return {
+      outcome: "block",
+      venue,
+      reasons: [
+        makeReason(
+          REASON.CHECK_PRICE_GAP,
+          "Asset address is required after resolution; ambiguous identity cannot proceed.",
+          venue,
+        ),
+      ],
+      figures: [],
+      gapBps: null,
+      paperFill: null,
+      attribution: ATTRIBUTION_ONCHAIN,
+    };
+  }
+
+  const [ref, liq, risk] = await Promise.all([
+    deps.referencePrice.getPrice(input.asset),
+    deps.liquidity.getLiquidity(input.asset, input.side, input.notionalUsd, input.poolAddress),
+    deps.tokenRisk?.getTokenRisk(input.asset) ??
+      Promise.resolve({
+        mintAuthority: null,
+        freezeAuthority: null,
+        source: coingeckoSource("/n/a", "n/a"),
+        asOf: new Date().toISOString(),
+        notApplicable: true,
+      }),
   ]);
 
-  const ref = referencePrice.referencePriceUsd;
-  if (trade.limitPriceUsd != null && ref != null && ref > 0) {
-    const gapPct = (Math.abs(trade.limitPriceUsd - ref) / ref) * 100;
-    if (gapPct > limits.maxPriceGapPct) {
-      checks.push({
-        code: REASON.CHECK_PRICE_GAP,
-        severity: "block",
-        message: `Limit price gap ${gapPct.toFixed(2)}% exceeds max ${limits.maxPriceGapPct}%.`,
-        payload: {
-          limitPriceUsd: trade.limitPriceUsd,
-          referencePriceUsd: ref,
-          gapPct,
-          maxPriceGapPct: limits.maxPriceGapPct,
-        },
-      });
-    }
-  } else if (trade.limitPriceUsd != null && ref == null) {
-    checks.push({
-      code: REASON.CHECK_PRICE_GAP,
-      severity: "warn",
-      message: "Limit price set but reference price is missing; gap check skipped.",
-      payload: { missingReason: referencePrice.missingReason ?? "no_reference_price" },
-    });
-  }
+  figures.push({
+    kind: "referencePriceUsd",
+    value: ref.price,
+    source: ref.source,
+    unit: "usd",
+  });
+  figures.push({
+    kind: "quotedPriceUsd",
+    value: input.quotedPrice,
+    source: { provider: "fixture", path: "user_input", field: "quotedPrice" },
+    unit: "usd",
+  });
+  figures.push({
+    kind: "liquidityUsd",
+    value: liq.liquidityUsd,
+    source: liq.source,
+    unit: "usd",
+  });
+  figures.push({
+    kind: "reserveInUsd",
+    value: liq.reserveInUsd,
+    source: liq.source,
+    unit: "usd",
+  });
+  figures.push({
+    kind: "slippageEstimateBps",
+    value: liq.slippageEstimateBps,
+    source: liq.source,
+    label: "estimate",
+    unit: "bps",
+  });
 
-  const liq = liquidity.totalReserveInUsd ?? liquidity.topPoolReserveInUsd;
-  if (liq != null && liq < limits.minLiquidityUsd) {
-    checks.push({
-      code: REASON.CHECK_THIN_LIQUIDITY,
-      severity: "block",
-      message: `Liquidity ${liq} USD is below minimum ${limits.minLiquidityUsd} USD.`,
-      payload: {
-        totalReserveInUsd: liquidity.totalReserveInUsd,
-        topPoolReserveInUsd: liquidity.topPoolReserveInUsd,
-        minLiquidityUsd: limits.minLiquidityUsd,
-      },
+  let computedGapBps: number | null = null;
+  if (ref.price != null && ref.price > 0) {
+    computedGapBps = gapBps(input.quotedPrice, ref.price);
+    figures.push({
+      kind: "priceGapBps",
+      value: computedGapBps,
+      source: ref.source,
+      unit: "bps",
     });
-  } else if (liq == null) {
-    checks.push({
-      code: REASON.CHECK_THIN_LIQUIDITY,
-      severity: "warn",
-      message: "Liquidity data missing; thin liquidity check inconclusive.",
-      payload: { missingReason: liquidity.missingReason ?? "no_liquidity_data" },
-    });
-  }
-
-  if (slippageEstimate.slippageEstPct != null) {
-    if (slippageEstimate.slippageEstPct > limits.maxSlippageEstPct) {
-      checks.push({
-        code: REASON.CHECK_SLIPPAGE_EST,
-        severity: "block",
-        message: `Slippage estimate ${slippageEstimate.slippageEstPct.toFixed(2)}% exceeds max ${limits.maxSlippageEstPct}% (estimate only).`,
-        payload: {
-          slippageEstPct: slippageEstimate.slippageEstPct,
-          maxSlippageEstPct: limits.maxSlippageEstPct,
-          label: slippageEstimate.label,
-          method: slippageEstimate.method,
-        },
-      });
+    if (computedGapBps > limits.maxPriceGapBps) {
+      reasons.push(
+        makeReason(
+          REASON.CHECK_PRICE_GAP,
+          `Quote ${input.quotedPrice} USD vs reference ${ref.price} USD is a ${computedGapBps.toFixed(0)} bps gap, above max ${limits.maxPriceGapBps} bps.`,
+          venue,
+          {
+            quotedPrice: input.quotedPrice,
+            referencePrice: ref.price,
+            gapBps: computedGapBps,
+            maxPriceGapBps: limits.maxPriceGapBps,
+            referenceSource: ref.source,
+          },
+        ),
+      );
     }
   } else {
-    checks.push({
-      code: REASON.CHECK_SLIPPAGE_EST,
-      severity: "warn",
-      message: "Slippage estimate unavailable.",
-      payload: {
-        label: "estimate",
-        missingReason: slippageEstimate.missingReason ?? "no_pool_reserve",
-      },
+    reasons.push(
+      makeReason(
+        REASON.CHECK_PRICE_GAP,
+        `Reference price is missing (${ref.missingReason ?? "unknown"}); cannot validate quote gap.`,
+        venue,
+        { missingReason: ref.missingReason },
+      ),
+    );
+  }
+
+  const reserve = liq.reserveInUsd ?? liq.liquidityUsd;
+  if (reserve != null && reserve < limits.minLiquidityUsd) {
+    reasons.push(
+      makeReason(
+        REASON.CHECK_THIN_LIQUIDITY,
+        `Pool reserve_in_usd ${reserve} is below minimum ${limits.minLiquidityUsd} USD.`,
+        venue,
+        { reserveInUsd: reserve, minLiquidityUsd: limits.minLiquidityUsd, poolAddress: liq.poolAddress },
+      ),
+    );
+  } else if (reserve == null) {
+    reasons.push(
+      makeReason(
+        REASON.CHECK_THIN_LIQUIDITY,
+        `Liquidity reserve_in_usd is missing (${liq.missingReason ?? "unknown"}).`,
+        venue,
+        { missingReason: liq.missingReason },
+      ),
+    );
+  }
+
+  if (liq.confidence === "refused") {
+    reasons.push(
+      makeReason(
+        REASON.CHECK_SLIPPAGE_EST,
+        `Slippage estimate refused: ${liq.missingReason ?? "pool composition unsuitable"}.`,
+        venue,
+        { method: liq.method, poolAddress: liq.poolAddress, label: "estimate" },
+      ),
+    );
+  } else if (liq.slippageEstimateBps != null) {
+    if (liq.slippageEstimateBps > limits.maxSlippageBps) {
+      reasons.push(
+        makeReason(
+          REASON.CHECK_SLIPPAGE_EST,
+          `Estimated slippage ${liq.slippageEstimateBps.toFixed(0)} bps exceeds cap ${limits.maxSlippageBps} bps (estimate only, method ${liq.method}).`,
+          venue,
+          {
+            slippageEstimateBps: liq.slippageEstimateBps,
+            maxSlippageBps: limits.maxSlippageBps,
+            method: liq.method,
+            poolAddress: liq.poolAddress,
+            label: "estimate",
+          },
+        ),
+      );
+    }
+  } else {
+    reasons.push(
+      makeReason(
+        REASON.CHECK_SLIPPAGE_EST,
+        `Slippage estimate unavailable (${liq.missingReason ?? "no composition"}).`,
+        venue,
+        { label: "estimate", method: liq.method, poolAddress: liq.poolAddress },
+      ),
+    );
+  }
+
+  if (deps.tokenRisk && !risk.notApplicable) {
+    const mint = authorityState(risk.mintAuthority);
+    const freeze = authorityState(risk.freezeAuthority);
+    figures.push({
+      kind: "mintAuthority",
+      value: risk.mintAuthority,
+      source: risk.source,
+    });
+    figures.push({
+      kind: "freezeAuthority",
+      value: risk.freezeAuthority,
+      source: risk.source,
+    });
+
+    if (mint === "present") {
+      reasons.push(
+        makeReason(
+          REASON.CHECK_TOKEN_AUTHORITY,
+          `Mint authority is present (${risk.mintAuthority}).`,
+          venue,
+          { field: "mint_authority", value: risk.mintAuthority },
+        ),
+      );
+    } else if (mint === "unknown") {
+      reasons.push(
+        makeReason(
+          REASON.CHECK_TOKEN_AUTHORITY_UNKNOWN,
+          "Mint authority is unknown (null); fail closed.",
+          venue,
+          { field: "mint_authority" },
+        ),
+      );
+    }
+
+    if (freeze === "present") {
+      reasons.push(
+        makeReason(
+          REASON.CHECK_TOKEN_AUTHORITY,
+          `Freeze authority is present (${risk.freezeAuthority}).`,
+          venue,
+          { field: "freeze_authority", value: risk.freezeAuthority },
+        ),
+      );
+    } else if (freeze === "unknown") {
+      reasons.push(
+        makeReason(
+          REASON.CHECK_TOKEN_AUTHORITY_UNKNOWN,
+          "Freeze authority is unknown (null); fail closed.",
+          venue,
+          { field: "freeze_authority" },
+        ),
+      );
+    }
+  } else if (deps.tokenRisk && "missingReason" in risk && risk.missingReason) {
+    reasons.push(
+      makeReason(
+        REASON.CHECK_TOKEN_AUTHORITY_UNKNOWN,
+        `Token risk call failed: ${risk.missingReason}.`,
+        venue,
+      ),
+    );
+  }
+
+  const outcome = reasons.length > 0 ? "block" : "allow";
+  const asOf = new Date().toISOString();
+
+  let paperFill: PaperFillBooked | null = null;
+  if (outcome === "allow" && options?.bookPaperFill) {
+    paperFill = options.bookPaperFill({
+      side: input.side,
+      notionalUsd: input.notionalUsd,
+      quotedPrice: input.quotedPrice,
+      referencePrice: ref.price,
+      gapBps: computedGapBps,
+      slippageEstimateBps: liq.slippageEstimateBps,
+      liquiditySource: liq.source,
+      asOf,
+      tokenAddress: address,
     });
   }
-
-  if (tokenRisk && deps.tokenRisk) {
-    const venue = trade.venue;
-    if (limits.rejectActiveMintAuthority) {
-      const mint = authorityIsSafe(tokenRisk.mintAuthority);
-      if (mint === false) {
-        checks.push({
-          code: REASON.CHECK_TOKEN_AUTHORITY,
-          severity: "block",
-          message: "Mint authority is active on this token.",
-          payload: { field: "mint_authority", value: tokenRisk.mintAuthority, venue },
-        });
-      } else if (mint === "unknown") {
-        checks.push({
-          code: REASON.CHECK_TOKEN_AUTHORITY_UNKNOWN,
-          severity: "warn",
-          message: "Mint authority status unknown.",
-          payload: { field: "mint_authority", venue },
-        });
-      }
-    }
-    if (limits.rejectActiveFreezeAuthority) {
-      const freeze = authorityIsSafe(tokenRisk.freezeAuthority);
-      if (freeze === false) {
-        checks.push({
-          code: REASON.CHECK_TOKEN_AUTHORITY,
-          severity: "block",
-          message: "Freeze authority is active on this token.",
-          payload: { field: "freeze_authority", value: tokenRisk.freezeAuthority, venue },
-        });
-      } else if (freeze === "unknown") {
-        checks.push({
-          code: REASON.CHECK_TOKEN_AUTHORITY_UNKNOWN,
-          severity: "warn",
-          message: "Freeze authority status unknown.",
-          payload: { field: "freeze_authority", venue },
-        });
-      }
-    }
-  }
-
-  const hasBlock = checks.some((c) => c.severity === "block");
-  const hasWarn = checks.some((c) => c.severity === "warn");
-  const outcome = hasBlock ? "block" : hasWarn ? "warn" : "allow";
 
   return {
     outcome,
-    checks,
-    referencePrice,
-    liquidity,
-    slippageEstimate,
-    tokenRisk,
-    trade,
+    venue,
+    reasons,
+    figures,
+    gapBps: computedGapBps,
+    paperFill,
+    attribution: ATTRIBUTION_ONCHAIN,
   };
 }

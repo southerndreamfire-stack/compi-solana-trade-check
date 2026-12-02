@@ -7,8 +7,8 @@
       "name": "Unknown",
       "symbol": "UNK",
       "coingecko_coin_id": null,
-      "mint_authority": "unknown",
-      "freeze_authority": "unknown"
+      "mint_authority": null,
+      "freeze_authority": null
     }
   }
 }
