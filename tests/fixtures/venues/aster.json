@@ -1,0 +1,11 @@
+[
+  {
+    "venue": "aster",
+    "symbol": "OTHER",
+    "coingeckoCoinId": "some-other-coin",
+    "priceUsd": 1.23,
+    "liquidityUsd": null,
+    "live": false,
+    "missingReason": "fixture_only_not_live"
+  }
+]

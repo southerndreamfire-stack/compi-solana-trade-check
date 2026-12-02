@@ -1,0 +1,14 @@
+{
+  "data": {
+    "id": "solana_JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN",
+    "type": "token",
+    "attributes": {
+      "address": "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN",
+      "name": "Jupiter",
+      "symbol": "JUP",
+      "coingecko_coin_id": "jupiter-exchange-solana",
+      "mint_authority": "no",
+      "freeze_authority": "no"
+    }
+  }
+}

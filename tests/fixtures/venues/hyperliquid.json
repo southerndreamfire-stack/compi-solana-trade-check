@@ -1,0 +1,11 @@
+[
+  {
+    "venue": "hyperliquid",
+    "symbol": "JUP",
+    "coingeckoCoinId": "jupiter-exchange-solana",
+    "priceUsd": 0.885,
+    "liquidityUsd": null,
+    "live": false,
+    "missingReason": "fixture_only_not_live"
+  }
+]

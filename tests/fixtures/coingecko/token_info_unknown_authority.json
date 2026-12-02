@@ -1,0 +1,14 @@
+{
+  "data": {
+    "id": "solana_unknown",
+    "type": "token",
+    "attributes": {
+      "address": "UnknownMint222222222222222222222222222222222",
+      "name": "Unknown",
+      "symbol": "UNK",
+      "coingecko_coin_id": null,
+      "mint_authority": "unknown",
+      "freeze_authority": "unknown"
+    }
+  }
+}

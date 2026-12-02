@@ -1,0 +1,14 @@
+{
+  "data": {
+    "id": "solana_risky",
+    "type": "token",
+    "attributes": {
+      "address": "RiskyMint111111111111111111111111111111111",
+      "name": "Risky",
+      "symbol": "RISK",
+      "coingecko_coin_id": null,
+      "mint_authority": "active",
+      "freeze_authority": "no"
+    }
+  }
+}
