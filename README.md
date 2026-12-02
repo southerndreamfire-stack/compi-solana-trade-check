@@ -42,7 +42,7 @@ npm run mcp
 | --- | --- |
 | `compi_trade_check` | Pre-trade check (`venue` required; live path is `solana`) |
 | `compi_solana_trade_check` | Alias for `venue=solana` |
-| `compi_solana_compare` | Compare card (CoinGecko Solana + fixture compi_data rows) |
+| `compi_solana_compare` | Compare card: live Solana + live `/simple/price`; HL/Aster/Lighter only as example rows in fixture mode |
 
 Default limits (overridable per call): `maxPriceGapBps` 100, `maxSlippageBps` 100, `minLiquidityUsd` 10000.
 
@@ -75,7 +75,7 @@ Network id **`solana`** on all onchain calls. Token identifiers are Solana mint 
 - Venue neutral `compi-checks` module and shared reason codes.
 - Solana pre-trade price gap, slippage estimate, thin liquidity, and mint/freeze flags from CoinGecko.
 - `compi_trade_check`, `compi_solana_trade_check`, `compi_solana_compare` MCP tools and CLI.
-- Compare card with Solana (CoinGecko) plus fixture `compi_data_*` rows when `coingecko_coin_id` matches.
+- Compare card: in **live** mode, Solana on-chain plus live listed `/simple/price`; other venues show `no live adapter` (no fixture prices). In **fixture** mode, example rows from recorded JSON only.
 - Paper only allow or block reusing compi-style limits (kill switch and max order size at minimum).
 - Hyperliquid, Aster and Lighter **check and compare adapters are fixtures only**, documented as not live.
 

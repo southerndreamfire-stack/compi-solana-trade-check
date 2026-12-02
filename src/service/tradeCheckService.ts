@@ -9,11 +9,13 @@ import {
   type VenueId,
 } from "../core/types.js";
 import { CoinGeckoClient } from "../coingecko/client.js";
+import { fetchListedPriceUsd } from "../coingecko/listedPrice.js";
+import type { TokenInfoResponse } from "../coingecko/types.js";
 import { createSolanaCoinGeckoProviders } from "../adapters/solana/coingeckoProviders.js";
 import { createFixtureSolanaProviders } from "../adapters/solana/fixtureProviders.js";
 import { resolveSolanaAsset, resolveSolanaAssetFixture } from "../adapters/solana/resolveAsset.js";
 import { PaperLedger } from "../ledger/paperLedger.js";
-import { buildCompareCard } from "../venues/compare.js";
+import { buildCompareCardLive } from "../venues/compareLive.js";
 import { loadJsonFixtureTokenInfo } from "./fixtureTokenMeta.js";
 
 export type RunMode = "fixture" | "live";
@@ -43,6 +45,22 @@ function providersForVenue(venue: VenueId, mode: RunMode) {
   return mode === "live"
     ? createSolanaCoinGeckoProviders(new CoinGeckoClient())
     : createFixtureSolanaProviders();
+}
+
+async function resolveCoingeckoCoinId(
+  mode: RunMode,
+  tokenAddress: string,
+  provided?: string | null,
+): Promise<string | null> {
+  if (provided) return provided;
+  if (mode === "fixture") {
+    return loadJsonFixtureTokenInfo(tokenAddress)?.coingecko_coin_id ?? null;
+  }
+  const client = new CoinGeckoClient();
+  const info = await client.getJson<TokenInfoResponse>(
+    `/onchain/networks/solana/tokens/${encodeURIComponent(tokenAddress)}/info`,
+  );
+  return info.data.attributes.coingecko_coin_id ?? null;
 }
 
 export async function compiTradeCheck(params: TradeCheckParams): Promise<CheckTradeResult> {
@@ -144,8 +162,7 @@ export async function compiSolanaCompare(params: {
   listedOnchainDivergenceBps?: number;
 }) {
   const mode = resolveMode();
-  const meta = loadJsonFixtureTokenInfo(params.tokenAddress);
-  const coinId = params.coingeckoCoinId ?? meta?.coingecko_coin_id ?? null;
+  const coinId = await resolveCoingeckoCoinId(mode, params.tokenAddress, params.coingeckoCoinId);
 
   let priceUsd = params.onchainPriceUsd ?? null;
   let liquidityUsd = params.liquidityUsd ?? null;
@@ -167,7 +184,27 @@ export async function compiSolanaCompare(params: {
     priceSource = ref.source;
   }
 
-  return buildCompareCard({
+  if (mode === "fixture") {
+    const { buildCompareCardFixture } = await import("../venues/compareFixture.js");
+    return buildCompareCardFixture({
+      solana: {
+        symbol: params.symbol,
+        coingeckoCoinId: coinId,
+        priceUsd,
+        liquidityUsd,
+        source: priceSource,
+      },
+      venues: ["hyperliquid", "aster", "lighter"],
+      listedOnchainDivergenceBps: params.listedOnchainDivergenceBps,
+    });
+  }
+
+  let listed: Awaited<ReturnType<typeof fetchListedPriceUsd>> | null = null;
+  if (coinId) {
+    listed = await fetchListedPriceUsd(new CoinGeckoClient(), coinId);
+  }
+
+  return buildCompareCardLive({
     solana: {
       symbol: params.symbol,
       coingeckoCoinId: coinId,
@@ -175,7 +212,7 @@ export async function compiSolanaCompare(params: {
       liquidityUsd,
       source: priceSource,
     },
-    venues: ["hyperliquid", "aster", "lighter"],
+    listed,
     listedOnchainDivergenceBps: params.listedOnchainDivergenceBps,
   });
 }

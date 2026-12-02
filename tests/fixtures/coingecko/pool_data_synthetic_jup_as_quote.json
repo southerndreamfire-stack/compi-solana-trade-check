@@ -1,6 +1,6 @@
 {
   "data": {
-    "id": "pool_jup_quote",
+    "id": "pool_synthetic_jup_quote",
     "type": "pool",
     "relationships": {
       "base_token": {
@@ -14,7 +14,7 @@
       "address": "JupQuotePool111111111111111111111111111111111",
       "reserve_in_usd": "50000000",
       "base_token_price_usd": "0.2322",
-      "quote_token_price_usd": "0.888",
+      "quote_token_price_usd": "0.233119",
       "base_token_liquidity_usd": "25000000",
       "quote_token_liquidity_usd": "25000000",
       "volume_usd": { "h24": "12000000" }

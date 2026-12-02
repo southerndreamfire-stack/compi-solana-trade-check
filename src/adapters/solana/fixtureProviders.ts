@@ -29,7 +29,7 @@ const UNKNOWN = "UnknownMint222222222222222222222222222222222";
 
 function poolFixtureForMint(address: string): PoolDataResponse {
   if (address === THIN) return loadJson<PoolDataResponse>("pool_data_thin.json");
-  if (address === JUP) return loadJson<PoolDataResponse>("pool_data_jup_as_quote.json");
+  if (address === JUP) return loadJson<PoolDataResponse>("pool_data_composition.json");
   return loadJson<PoolDataResponse>("pool_data_composition.json");
 }
 

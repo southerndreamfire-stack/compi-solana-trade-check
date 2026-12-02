@@ -9,8 +9,8 @@
     "attributes": {
       "address": "7XawhbbxtsRcQA8KTkHT9f9nc6d69UwqCDh6U5EEbEmX",
       "reserve_in_usd": "62000000",
-      "base_token_price_usd": "0.89",
-      "quote_token_price_usd": "1.00",
+      "base_token_price_usd": "0.2322",
+      "quote_token_price_usd": "71.0",
       "base_token_balance": "1000000",
       "base_token_liquidity_usd": "31000000",
       "quote_token_balance": "31000000",
