@@ -7,7 +7,7 @@ Venue neutral **compi checks** (`checkTrade`) with a **live Solana adapter** (Co
 Paper fills use venue **`solana-paper`** only.
 
 **Screenshots:** [`docs/screenshots/`](docs/screenshots/)  
-**Demo video:** TODO (3 minute walkthrough link)
+**Demo video:** [Watch the 3 minute demo](https://github.com/southerndreamfire-stack/compi-solana-trade-check/releases/download/demo-v1/compi-solana-trade-check-demo.mp4)
 
 Full product spec: [uploads/trading-solana-trade-check-spec.md](uploads/trading-solana-trade-check-spec.md).
 
@@ -106,7 +106,7 @@ Compare card: live Solana on-chain and CoinGecko listed price. Hyperliquid, Aste
 
 ![Compare card](docs/screenshots/compare-card.png)
 
-**Demo video:** TODO (3 minute walkthrough link)
+**Demo video:** [Watch the 3 minute demo](https://github.com/southerndreamfire-stack/compi-solana-trade-check/releases/download/demo-v1/compi-solana-trade-check-demo.mp4)
 
 ## License
 
