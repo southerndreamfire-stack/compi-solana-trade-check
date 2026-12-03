@@ -1,0 +1,9 @@
+{
+  "venue": "hyperliquid",
+  "symbol": "JUP",
+  "coingeckoCoinId": "jupiter-exchange-solana",
+  "markUsd": 0.885,
+  "midUsd": 0.884,
+  "oracleUsd": 0.886,
+  "source": "compi_data_ticker_fixture"
+}

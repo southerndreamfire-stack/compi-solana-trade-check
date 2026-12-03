@@ -1,0 +1,30 @@
+{
+  "data": {
+    "id": "solana_JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN",
+    "type": "token",
+    "attributes": {
+      "address": "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN",
+      "name": "Jupiter",
+      "symbol": "JUP",
+      "price_usd": "0.89",
+      "total_reserve_in_usd": "125000000"
+    },
+    "relationships": {
+      "top_pools": {
+        "data": [{ "id": "pool_top", "type": "pool" }]
+      }
+    }
+  },
+  "included": [
+    {
+      "id": "pool_top",
+      "type": "pool",
+      "attributes": {
+        "address": "7XawhbbxtsRcQA8KTkHT9f9nc6d69UwqCDh6U5EEbEmX",
+        "reserve_in_usd": "62000000",
+        "base_token_price_usd": "0.89",
+        "quote_token_price_usd": "1.00"
+      }
+    }
+  ]
+}

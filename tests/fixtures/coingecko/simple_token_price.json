@@ -1,0 +1,23 @@
+{
+  "data": {
+    "id": "fixture-simple-price",
+    "type": "simple_token_price",
+    "attributes": {
+      "token_prices": {
+        "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN": "0.233119",
+        "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN_thin": "0.01",
+        "RiskyMint111111111111111111111111111111111": "0.05",
+        "UnknownMint222222222222222222222222222222222": "0.02"
+      },
+      "total_reserve_in_usd": {
+        "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN": "125000000",
+        "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN_thin": "1000",
+        "RiskyMint111111111111111111111111111111111": "200000",
+        "UnknownMint222222222222222222222222222222222": "200000"
+      },
+      "h24_volume_usd": {
+        "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN": "85000000"
+      }
+    }
+  }
+}

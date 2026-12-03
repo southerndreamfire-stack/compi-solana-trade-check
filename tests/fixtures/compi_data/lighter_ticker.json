@@ -1,0 +1,7 @@
+{
+  "venue": "lighter",
+  "symbol": "UNRELATED",
+  "coingeckoCoinId": "unrelated-coin",
+  "markUsd": 1.5,
+  "source": "compi_data_ticker_fixture"
+}
