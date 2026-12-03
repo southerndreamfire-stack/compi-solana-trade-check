@@ -6,6 +6,9 @@ Venue neutral **compi checks** (`checkTrade`) with a **live Solana adapter** (Co
 
 Paper fills use venue **`solana-paper`** only.
 
+**Screenshots:** [`docs/screenshots/`](docs/screenshots/)  
+**Demo video:** TODO (3 minute walkthrough link)
+
 Full product spec: [uploads/trading-solana-trade-check-spec.md](uploads/trading-solana-trade-check-spec.md).
 
 ## Setup
@@ -87,15 +90,23 @@ Listed coin row: **Price data by Coingecko**.
 
 Official brand assets: use logos from the CoinGecko brand kit, not unofficial samples.
 
-## Demo assets
+## Screenshots
 
-TODO: screenshot of passing `compi_solana_trade_check`.
+Live Solana paper checks, captured on 3 Dec 2026. Paper trading only.
 
-TODO: screenshot of blocked check with reason code.
+Allow, with a `solana-paper` fill:
 
-TODO: screenshot of `compi_solana_compare`.
+![Allow with paper fill](docs/screenshots/allow-paper-fill.png)
 
-TODO: demo video link.
+Blocked checks with reason codes `CHECK_PRICE_GAP`, `CHECK_THIN_LIQUIDITY`, and `CHECK_TOKEN_AUTHORITY`:
+
+![Blocked checks with reason codes](docs/screenshots/block-reason-codes.png)
+
+Compare card: live Solana on-chain and CoinGecko listed price. Hyperliquid, Aster and Lighter have no live adapter in this entry:
+
+![Compare card](docs/screenshots/compare-card.png)
+
+**Demo video:** TODO (3 minute walkthrough link)
 
 ## License
 
